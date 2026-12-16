@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>MT Client</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="favicon.ico">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root { --verde:#6fd116; --blu:#1f6bff; --testo:#f2f4f8; --soft:#9aa3b2; --card:#10131a; --bordo:#262b36; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; min-height:100%; background:#000; color:var(--testo);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+  main { max-width: 640px; margin: 0 auto; padding: 28px 20px 40px; text-align:center; }
+  img.logo { width: 96px; height: 96px; border-radius: 22px; }
+  h1 { margin: 14px 0 4px; font-size: 26px; }
+  .saluto { color: var(--soft); margin: 0 0 22px; min-height: 1.3em; }
+  #zona { border: 2px dashed #3a4252; border-radius: 20px; background: var(--card);
+    padding: 44px 20px; transition: .15s; }
+  #zona.sopra { border-color: var(--verde); background: #12200a; transform: scale(1.01); }
+  #zona.spento { opacity:.45; pointer-events:none; }
+  #zona .grande { font-size: 20px; font-weight: 600; margin: 0 0 6px; }
+  #zona .piccolo { color: var(--soft); margin: 0 0 18px; }
+  .bottoni { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; }
+  button { font: inherit; cursor:pointer; border-radius: 12px; border: 1px solid var(--bordo);
+    background:#1a1f2a; color: var(--testo); padding: 11px 18px; }
+  button:hover { border-color: var(--blu); }
+  button.primario { background: linear-gradient(90deg, #3a9d0a, var(--blu)); border: 0; font-weight:600; }
+  #stato { margin-top: 22px; display:none; text-align:left; background: var(--card);
+    border:1px solid var(--bordo); border-radius:16px; padding:16px 18px; }
+  .barra { height: 10px; background:#222834; border-radius: 6px; overflow:hidden; margin: 10px 0; }
+  .barra > div { height:100%; width:0%; background: linear-gradient(90deg, var(--verde), var(--blu)); transition: width .2s; }
+  #testoStato { margin:0; font-weight:600; }
+  #dettaglio { margin:0; color: var(--soft); font-size: 14px; word-break: break-all; }
+  #errori { margin: 10px 0 0; padding-left: 18px; color: #ff8a8a; font-size: 14px; }
+  .ok { color: var(--verde); }
+  #errore { display:none; margin-top: 20px; color:#ff8a8a; }
+  #installa { margin-top: 28px; color: var(--soft); font-size: 14px; }
+  #installa button { margin-bottom: 8px; }
+  .avviso { color: var(--soft); font-size: 13px; margin-top: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <img class="logo" src="icon-192.png" alt="MT Client">
+  <h1>MT Client</h1>
+  <p class="saluto" id="saluto"></p>
+
+  <div id="zona">
+    <p class="grande">Trascina qui i tuoi file e cartelle</p>
+    <p class="piccolo">oppure scegli dal computer</p>
+    <div class="bottoni">
+      <button class="primario" id="btnFile">Scegli i file</button>
+      <button id="btnCartella">Scegli una cartella</button>
+    </div>
+    <input type="file" id="inFile" multiple hidden>
+    <input type="file" id="inCartella" webkitdirectory hidden>
+  </div>
+
+  <div id="stato">
+    <p id="testoStato"></p>
+    <div class="barra"><div id="avanza"></div></div>
+    <p id="dettaglio"></p>
+    <ul id="errori"></ul>
+  </div>
+  <p id="errore"></p>
+  <p class="avviso" id="avviso" style="display:none">Non chiudere la finestra finché non compare "Inviato".</p>
+
+  <div id="installa"></div>
+</main>
+
+<script>
+var URL_SCRIPT = 'https://script.google.com/macros/s/AKfycbwiwtQNXmHWTPqqBIX0ICeRjdSwbq_Uif0cjKjaMDmzBktcKoDXapJ_SDD6quKdKCCK/exec';
+var BLOCCO = 3 * 1024 * 1024; // 3 MB, multiplo di 256 KB come richiede Google Drive
+
+var $ = function (id) { return document.getElementById(id); };
+var token = null, coda = [], occupato = false;
+
+// ---------- Codice personale del cliente ----------
+(function () {
+  var t = new URLSearchParams(location.search).get('c');
+  try {
+    if (t) localStorage.setItem('mtc_token', t); else t = localStorage.getItem('mtc_token');
+  } catch (e) {}
+  token = t;
+})();
+
+// ---------- Manifest dinamico (serve per installare l'app con l'icona e il link giusto) ----------
+if (token) {
+  var base = location.origin + location.pathname;
+  var manifest = {
+    name: 'MT Client', short_name: 'MT Client',
+    start_url: base + '?c=' + encodeURIComponent(token),
+    scope: base, id: base + '?c=' + encodeURIComponent(token),
+    display: 'standalone', background_color: '#000000', theme_color: '#000000',
+    icons: [
+      { src: new URL('icon-192.png', location.href).href, sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: new URL('icon-512.png', location.href).href, sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: new URL('icon-maskable-512.png', location.href).href, sizes: '512x512', type: 'image/png', purpose: 'maskable' }
+    ]
+  };
+  var l = document.createElement('link');
+  l.rel = 'manifest';
+  l.href = URL.createObjectURL(new Blob([JSON.stringify(manifest)], { type: 'application/manifest+json' }));
+  document.head.appendChild(l);
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+
+// ---------- Installazione ----------
+var inApp = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
+var promptInstalla = null;
+function mostraInstalla() {
+  var box = $('installa');
+  if (inApp || !token) return;
+  if (promptInstalla) {
+    box.innerHTML = '<button id="btnInstalla">Installa l\'icona sul computer</button><br>Così la trovi sempre pronta sul desktop.';
+    $('btnInstalla').onclick = function () {
+      promptInstalla.prompt();
+      promptInstalla.userChoice.finally(function () { promptInstalla = null; box.innerHTML = ''; });
+    };
+  } else if (/Safari/.test(navigator.userAgent) && !/Chrome|Chromium|Edg/.test(navigator.userAgent)) {
+    box.textContent = 'Per avere l\'icona sul computer: in Safari scegli dal menu File la voce "Aggiungi al Dock".';
+  } else {
+    box.textContent = 'Per avere l\'icona sul computer: nel menu del browser (i tre puntini in alto a destra) scegli "Installa MT Client".';
+  }
+}
+window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); promptInstalla = e; mostraInstalla(); });
+window.addEventListener('appinstalled', function () { $('installa').innerHTML = 'Installata! Trovi l\'icona tra le tue applicazioni.'; });
+setTimeout(mostraInstalla, 1200);
+
+// ---------- Comunicazione con il server ----------
+function pausa(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+async function chiama(corpo) {
+  corpo.token = token;
+  var ultimo;
+  for (var t = 0; t < 4; t++) {
+    try {
+      var r = await fetch(URL_SCRIPT, { method: 'POST', body: JSON.stringify(corpo) });
+      var j = await r.json();
+      if (j.ok) return j;
+      ultimo = new Error(j.errore || 'Errore');
+      if (/non valido/i.test(ultimo.message)) throw ultimo;
+    } catch (e) { ultimo = e; }
+    if (t < 3) await pausa(1500 * (t + 1));
+  }
+  throw ultimo;
+}
+function base64(blob) {
+  return new Promise(function (ok, ko) {
+    var r = new FileReader();
+    r.onload = function () { ok(String(r.result).split(',')[1]); };
+    r.onerror = ko;
+    r.readAsDataURL(blob);
+  });
+}
+
+// ---------- Verifica del link ----------
+function bloccaTutto(msg) {
+  $('zona').classList.add('spento');
+  $('errore').style.display = 'block';
+  $('errore').textContent = msg;
+}
+if (!token) {
+  bloccaTutto('Questo link non è valido. Chiedi di nuovo il link personale per inviare i file.');
+} else {
+  chiama({ azione: 'verifica' }).then(function (r) {
+    $('saluto').textContent = 'Ciao ' + r.cliente + ', invia qui i tuoi file.';
+  }).catch(function (e) {
+    bloccaTutto(/non valido/i.test(String(e.message))
+      ? 'Questo link non è valido o è stato disattivato. Chiedi un nuovo link.'
+      : 'Non riesco a collegarmi al servizio. Controlla la connessione e riprova.');
+  });
+}
+
+// ---------- Raccolta file e cartelle ----------
+function leggiEntry(entry, out) {
+  return new Promise(function (fine) {
+    if (entry.isFile) {
+      entry.file(function (f) { out.push({ file: f, percorso: entry.fullPath.replace(/^\//, '') }); fine(); }, fine);
+    } else if (entry.isDirectory) {
+      var reader = entry.createReader(), tutti = [];
+      (function leggi() {
+        reader.readEntries(function (lista) {
+          if (!lista.length) { Promise.all(tutti.map(function (e) { return leggiEntry(e, out); })).then(fine); return; }
+          tutti = tutti.concat(Array.prototype.slice.call(lista));
+          leggi();
+        }, fine);
+      })();
+    } else fine();
+  });
+}
+function aggiungi(elenco) {
+  if (!elenco.length) return;
+  coda = coda.concat(elenco);
+  if (!occupato) invia();
+}
+var zona = $('zona');
+['dragenter', 'dragover'].forEach(function (n) {
+  zona.addEventListener(n, function (e) { e.preventDefault(); zona.classList.add('sopra'); });
+});
+zona.addEventListener('dragleave', function () { zona.classList.remove('sopra'); });
+window.addEventListener('dragover', function (e) { e.preventDefault(); });
+window.addEventListener('drop', function (e) { e.preventDefault(); });
+zona.addEventListener('drop', function (e) {
+  e.preventDefault(); zona.classList.remove('sopra');
+  var items = e.dataTransfer.items, entries = [], out = [];
+  if (items && items.length && items[0].webkitGetAsEntry) {
+    for (var i = 0; i < items.length; i++) { var en = items[i].webkitGetAsEntry(); if (en) entries.push(en); }
+    Promise.all(entries.map(function (en) { return leggiEntry(en, out); })).then(function () { aggiungi(out); });
+  } else {
+    aggiungi(Array.prototype.map.call(e.dataTransfer.files, function (f) { return { file: f, percorso: f.name }; }));
+  }
+});
+$('btnFile').onclick = function () { $('inFile').click(); };
+$('btnCartella').onclick = function () { $('inCartella').click(); };
+$('inFile').onchange = function (e) {
+  aggiungi(Array.prototype.map.call(e.target.files, function (f) { return { file: f, percorso: f.name }; }));
+  e.target.value = '';
+};
+$('inCartella').onchange = function (e) {
+  aggiungi(Array.prototype.map.call(e.target.files, function (f) { return { file: f, percorso: f.webkitRelativePath || f.name }; }));
+  e.target.value = '';
+};
+
+// ---------- Invio ----------
+function fmt(b) { return b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'; }
+window.addEventListener('beforeunload', function (e) { if (occupato) { e.preventDefault(); e.returnValue = ''; } });
+
+async function invia() {
+  occupato = true;
+  $('stato').style.display = 'block';
+  $('avviso').style.display = 'block';
+  $('errori').innerHTML = '';
+  $('testoStato').className = '';
+  var inviati = [], errori = [], numero = 0, bytesFatti = 0, bytesTotali = 0, contati = 0;
+
+  while (coda.length) {
+    for (; contati < coda.length; contati++) bytesTotali += coda[contati].file.size;
+    var voce = coda.shift(); contati--; // la voce estratta è già conteggiata
+    numero++;
+    var f = voce.file, daFare = numero + coda.length;
+    $('testoStato').textContent = 'Invio in corso… file ' + numero + ' di ' + daFare;
+    $('dettaglio').textContent = voce.percorso + ' (' + fmt(f.size) + ')';
+    try {
+      var s = await chiama({ azione: 'inizia', percorso: voce.percorso, dimensione: f.size, tipo: f.type || 'application/octet-stream' });
+      if (!s.completo) {
+        for (var inizio = 0; inizio < f.size; inizio += BLOCCO) {
+          var fine = Math.min(inizio + BLOCCO, f.size);
+          var dati = await base64(f.slice(inizio, fine));
+          await chiama({ azione: 'blocco', sessione: s.sessione, dati: dati, inizio: inizio, totale: f.size });
+          bytesFatti += fine - inizio;
+          $('avanza').style.width = Math.min(99, bytesFatti / Math.max(1, bytesTotali) * 100) + '%';
+        }
+      }
+      inviati.push(voce.percorso);
+    } catch (e) {
+      errori.push(voce.percorso);
+      var li = document.createElement('li'); li.textContent = 'Non inviato: ' + voce.percorso; $('errori').appendChild(li);
+    }
+  }
+  try { if (inviati.length || errori.length) await chiama({ azione: 'fine', file: inviati, errori: errori }); } catch (e) {}
+  $('avanza').style.width = '100%';
+  $('testoStato').className = errori.length ? '' : 'ok';
+  $('testoStato').textContent = errori.length
+    ? 'Inviati ' + inviati.length + ' file, ' + errori.length + ' non sono arrivati. Riprova con questi.'
+    : '✔ Inviato! ' + inviati.length + (inviati.length === 1 ? ' file ricevuto' : ' file ricevuti') + '.';
+  $('dettaglio').textContent = 'Puoi trascinare altri file quando vuoi.';
+  $('avviso').style.display = 'none';
+  occupato = false;
+  if (coda.length) invia();
+}
+</script>
+</body>
+</html>
