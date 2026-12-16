@@ -224,8 +224,59 @@ $('inCartella').onchange = function (e) {
 };
 
 // ---------- Invio ----------
+var DIRETTO = true, direttoRiuscito = false;
+var BLOCCO_DIRETTO = 8 * 1024 * 1024;  // multiplo di 256 KB come richiede Google Drive
+var BLOCCO_SICURO = 3 * 1024 * 1024;
+var bytesCompletati = 0, bytesTotali = 0;
+
 function fmt(b) { return b > 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB'; }
 window.addEventListener('beforeunload', function (e) { if (occupato) { e.preventDefault(); e.returnValue = ''; } });
+
+// Invio diretto del blocco a Google Drive
+function putDiretto(url, blob, inizio, fine, totale, progresso) {
+  return new Promise(function (ok, ko) {
+    var x = new XMLHttpRequest();
+    x.open('PUT', url);
+    x.setRequestHeader('Content-Range', 'bytes ' + inizio + '-' + (fine - 1) + '/' + totale);
+    x.upload.onprogress = function (e) { if (e.lengthComputable) progresso(e.loaded); };
+    x.onload = function () {
+      if (x.status === 308 || x.status === 200 || x.status === 201) ok();
+      else ko(new Error('Drive ' + x.status));
+    };
+    x.onerror = function () { ko(new Error('rete')); };
+    x.send(blob);
+  });
+}
+
+async function caricaFile(f, sessione, aggiorna) {
+  var inizio = 0;
+  while (inizio < f.size) {
+    var fine = Math.min(inizio + (DIRETTO ? BLOCCO_DIRETTO : BLOCCO_SICURO), f.size);
+    var fatto = false;
+    if (DIRETTO) {
+      for (var t = 0; t < 2 && !fatto; t++) {
+        try {
+          await putDiretto(sessione, f.slice(inizio, fine), inizio, fine, f.size, function (n) { aggiorna(inizio + n); });
+          fatto = true; direttoRiuscito = true;
+        } catch (e) {
+          if (!direttoRiuscito) {            // il collegamento diretto non e' mai andato: si usa il metodo sicuro
+            DIRETTO = false;
+            fine = Math.min(inizio + BLOCCO_SICURO, f.size);
+            break;
+          }
+          await pausa(2000);
+        }
+      }
+      if (!fatto && DIRETTO) throw new Error('invio diretto non riuscito');
+    }
+    if (!fatto) {                             // metodo sicuro: passa dallo script Google
+      var dati = await base64(f.slice(inizio, fine));
+      await chiama({ azione: 'blocco', sessione: sessione, dati: dati, inizio: inizio, totale: f.size });
+    }
+    inizio = fine;
+    aggiorna(inizio);
+  }
+}
 
 async function invia() {
   occupato = true;
@@ -233,31 +284,29 @@ async function invia() {
   $('avviso').style.display = 'block';
   $('errori').innerHTML = '';
   $('testoStato').className = '';
-  var inviati = [], errori = [], numero = 0, bytesFatti = 0, bytesTotali = 0, contati = 0;
+  var inviati = [], errori = [], numero = 0, contati = 0;
+  bytesCompletati = 0; bytesTotali = 0;
 
   while (coda.length) {
     for (; contati < coda.length; contati++) bytesTotali += coda[contati].file.size;
-    var voce = coda.shift(); contati--; // la voce estratta è già conteggiata
+    var voce = coda.shift(); contati--;
     numero++;
     var f = voce.file, daFare = numero + coda.length;
     $('testoStato').textContent = 'Invio in corso… file ' + numero + ' di ' + daFare;
-    $('dettaglio').textContent = voce.percorso + ' (' + fmt(f.size) + ')';
+    var aggiorna = function (n) {
+      $('avanza').style.width = Math.min(99, (bytesCompletati + n) / Math.max(1, bytesTotali) * 100) + '%';
+      $('dettaglio').textContent = voce.percorso + ' — ' + fmt(Math.min(n, f.size)) + ' di ' + fmt(f.size) + (DIRETTO ? ' (invio veloce)' : ' (invio standard)');
+    };
+    aggiorna(0);
     try {
       var s = await chiama({ azione: 'inizia', percorso: voce.percorso, dimensione: f.size, tipo: f.type || 'application/octet-stream' });
-      if (!s.completo) {
-        for (var inizio = 0; inizio < f.size; inizio += BLOCCO) {
-          var fine = Math.min(inizio + BLOCCO, f.size);
-          var dati = await base64(f.slice(inizio, fine));
-          await chiama({ azione: 'blocco', sessione: s.sessione, dati: dati, inizio: inizio, totale: f.size });
-          bytesFatti += fine - inizio;
-          $('avanza').style.width = Math.min(99, bytesFatti / Math.max(1, bytesTotali) * 100) + '%';
-        }
-      }
+      if (!s.completo) await caricaFile(f, s.sessione, aggiorna);
       inviati.push(voce.percorso);
     } catch (e) {
       errori.push(voce.percorso);
       var li = document.createElement('li'); li.textContent = 'Non inviato: ' + voce.percorso; $('errori').appendChild(li);
     }
+    bytesCompletati += f.size;
   }
   try { if (inviati.length || errori.length) await chiama({ azione: 'fine', file: inviati, errori: errori }); } catch (e) {}
   $('avanza').style.width = '100%';
